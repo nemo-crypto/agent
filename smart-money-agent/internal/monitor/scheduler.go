@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"time"
 )
 
@@ -46,8 +47,9 @@ func Daemon(ctx context.Context, c Config, client *Client) error {
 	}
 	defer release()
 	log.Printf("每日 %s (%s) 采集前一天数据；补采窗口 %d 天", c.DailyAt, c.Timezone, c.CatchupDays)
+	validated := make(reportCache)
 	for {
-		failed, err := processDue(ctx, c, time.Now(), func(date string) error { return Run(ctx, c, client, date) })
+		failed, err := processDue(ctx, c, time.Now(), validated, func(date string) error { return Run(ctx, c, client, date) })
 		if err != nil {
 			return err
 		}
@@ -62,13 +64,19 @@ func Daemon(ctx context.Context, c Config, client *Client) error {
 }
 
 // 单日失败不阻塞其他日期；所有日期尝试后再等待重试。
-func processDue(ctx context.Context, c Config, now time.Time, run func(string) error) (bool, error) {
+func processDue(ctx context.Context, c Config, now time.Time, validated reportCache, run func(string) error) (bool, error) {
+	dates := DueDates(c, now)
+	for date := range validated {
+		if date < dates[0] || date > dates[len(dates)-1] {
+			delete(validated, date)
+		}
+	}
 	failed := false
-	for _, date := range DueDates(c, now) {
+	for _, date := range dates {
 		if err := ctx.Err(); err != nil {
 			return failed, err
 		}
-		if _, err := Read(c, date); err == nil {
+		if validated.current(c, date) {
 			continue
 		}
 		if err := run(date); err != nil {
@@ -80,4 +88,30 @@ func processDue(ctx context.Context, c Config, now time.Time, run func(string) e
 		}
 	}
 	return failed, nil
+}
+
+// 只缓存进程内已通过校验的文件元数据，避免反复解析整份日报。
+type reportCache map[string]os.FileInfo
+
+func (cache reportCache) current(c Config, date string) bool {
+	path, err := reportPath(c, date)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		delete(cache, date)
+		return false
+	}
+	if previous := cache[date]; previous != nil && os.SameFile(previous, info) &&
+		previous.Size() == info.Size() && previous.ModTime().Equal(info.ModTime()) {
+		return true
+	}
+	delete(cache, date)
+	if _, err := Read(c, date); err != nil {
+		return false
+	}
+	// 保存读取前的元数据，期间若发生替换，下一轮会重新校验。
+	cache[date] = info
+	return true
 }

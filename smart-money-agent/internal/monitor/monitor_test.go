@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -290,7 +291,7 @@ func TestProcessDueRepairsIncompleteAndInconsistentReports(t *testing.T) {
 				t.Fatal(err)
 			}
 			var calls []string
-			failed, err := processDue(context.Background(), c, now, func(date string) error {
+			failed, err := processDue(context.Background(), c, now, make(reportCache), func(date string) error {
 				calls = append(calls, date)
 				return Save(c, emptyReport(c, date))
 			})
@@ -315,21 +316,59 @@ func TestProcessDueContinuesAfterFailure(t *testing.T) {
 		}
 		return Save(c, emptyReport(c, date))
 	}
-	failed, err := processDue(context.Background(), c, now, run)
+	validated := make(reportCache)
+	failed, err := processDue(context.Background(), c, now, validated, run)
 	if !failed || err != nil || strings.Join(calls, ",") != "2026-01-01,2026-01-02" {
 		t.Fatalf("calls=%v failed=%v err=%v", calls, failed, err)
 	}
 	calls = nil
-	_, err = processDue(context.Background(), c, now, run)
+	_, err = processDue(context.Background(), c, now, validated, run)
 	if err != nil || strings.Join(calls, ",") != "2026-01-01" {
 		t.Fatalf("completed day should be skipped: %v %v", calls, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	calls = nil
-	_, err = processDue(ctx, c, now, run)
+	_, err = processDue(ctx, c, now, validated, run)
 	if !errors.Is(err, context.Canceled) || len(calls) != 0 {
 		t.Fatalf("cancellation failed: %v %v", calls, err)
+	}
+}
+
+func TestProcessDueRechecksReplacedAndDeletedReports(t *testing.T) {
+	c := testConfig(t)
+	now := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	dates := DueDates(c, now)
+	validated := make(reportCache)
+	var calls []string
+	run := func(date string) error {
+		calls = append(calls, date)
+		return nil
+	}
+	for _, date := range dates {
+		if err := Save(c, emptyReport(c, date)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := processDue(context.Background(), c, now, validated, run); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 || len(validated) != len(dates) {
+		t.Fatalf("calls=%v cached=%d", calls, len(validated))
+	}
+	invalid := emptyReport(c, dates[0])
+	invalid.Transfers = nil
+	if err := Save(c, invalid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(c.DataDir, dates[1]+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := processDue(context.Background(), c, now, validated, run); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(calls, dates) || len(validated) != 0 {
+		t.Fatalf("calls=%v cached=%d", calls, len(validated))
 	}
 }
 
