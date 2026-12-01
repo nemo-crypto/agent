@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -150,10 +151,16 @@ func aggregate(transfers []Transfer, chains []Chain) ([]Flow, error) {
 		if !ok {
 			return nil, fmt.Errorf("金额无效")
 		}
-		if t.Direction == "in" {
+		if n.Sign() <= 0 || t.Decimals < 0 || t.Decimals > 255 {
+			return nil, fmt.Errorf("金额或精度无效")
+		}
+		switch t.Direction {
+		case "in":
 			b.in.Add(b.in, n)
-		} else {
+		case "out":
 			b.out.Add(b.out, n)
+		default:
+			return nil, fmt.Errorf("转账方向无效")
 		}
 		b.flow.Count++
 	}
@@ -266,10 +273,21 @@ func Read(c Config, date string) (Report, error) {
 			err = fmt.Errorf("日报包含无效尾部数据，请重新运行 run")
 		}
 	}
-	if err == nil && (r.Version != 1 || r.Date != date || r.Fingerprint != c.Fingerprint()) {
-		err = fmt.Errorf("日报与当前配置不匹配，请重新运行 run")
+	if err != nil {
+		return Report{}, err
 	}
-	return r, err
+	storedConfig := Config{Timezone: r.Timezone, Chains: r.Chains}
+	if r.Version != 1 || r.Date != date || r.Fingerprint != c.Fingerprint() || r.Fingerprint != storedConfig.Fingerprint() {
+		return Report{}, fmt.Errorf("日报与当前配置不匹配，请重新运行 run")
+	}
+	if r.GeneratedAt.IsZero() || r.Transfers == nil || r.Flows == nil {
+		return Report{}, fmt.Errorf("日报缺少采集时间、转账或资金流，请重新运行 run")
+	}
+	flows, err := aggregate(r.Transfers, r.Chains)
+	if err != nil || !slices.Equal(flows, r.Flows) {
+		return Report{}, fmt.Errorf("日报转账与资金流汇总不一致，请重新运行 run")
+	}
+	return r, nil
 }
 
 func Markdown(w io.Writer, r Report) error {

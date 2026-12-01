@@ -261,6 +261,49 @@ func TestSplitChildFailureReturnsNoPartialRows(t *testing.T) {
 	}
 }
 
+func emptyReport(c Config, date string) Report {
+	return Report{
+		Version: 1, Date: date, Timezone: c.Timezone, Fingerprint: c.Fingerprint(),
+		GeneratedAt: time.Now().UTC(), Chains: c.Chains, Transfers: []Transfer{}, Flows: []Flow{},
+	}
+}
+
+func TestProcessDueRepairsIncompleteAndInconsistentReports(t *testing.T) {
+	c := testConfig(t)
+	now := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	dates := DueDates(c, now)
+	for _, tc := range []struct {
+		name   string
+		damage func(*Report)
+	}{
+		{"missing transfers", func(r *Report) { r.Transfers = nil }},
+		{"changed chains", func(r *Report) { r.Chains = nil }},
+		{"incorrect total", func(r *Report) { r.Flows = []Flow{{Incoming: "123"}} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := emptyReport(c, dates[0])
+			tc.damage(&r)
+			if err := Save(c, r); err != nil {
+				t.Fatal(err)
+			}
+			if err := Save(c, emptyReport(c, dates[1])); err != nil {
+				t.Fatal(err)
+			}
+			var calls []string
+			failed, err := processDue(context.Background(), c, now, func(date string) error {
+				calls = append(calls, date)
+				return Save(c, emptyReport(c, date))
+			})
+			if err != nil || failed || len(calls) != 1 || calls[0] != dates[0] {
+				t.Fatalf("failed=%v err=%v calls=%v", failed, err, calls)
+			}
+			if _, err := Read(c, dates[0]); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestProcessDueContinuesAfterFailure(t *testing.T) {
 	c := testConfig(t)
 	now, _ := time.Parse(time.RFC3339, "2026-01-03T08:00:00+08:00")
@@ -270,7 +313,7 @@ func TestProcessDueContinuesAfterFailure(t *testing.T) {
 		if date == "2026-01-01" {
 			return errors.New("temporary failure")
 		}
-		return Save(c, Report{Version: 1, Date: date, Fingerprint: c.Fingerprint()})
+		return Save(c, emptyReport(c, date))
 	}
 	failed, err := processDue(context.Background(), c, now, run)
 	if !failed || err != nil || strings.Join(calls, ",") != "2026-01-01,2026-01-02" {
@@ -293,7 +336,7 @@ func TestProcessDueContinuesAfterFailure(t *testing.T) {
 func TestReadRejectsTrailingGarbage(t *testing.T) {
 	c := testConfig(t)
 	date := "2026-01-01"
-	if err := Save(c, Report{Version: 1, Date: date, Fingerprint: c.Fingerprint()}); err != nil {
+	if err := Save(c, emptyReport(c, date)); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.OpenFile(filepath.Join(c.DataDir, date+".json"), os.O_APPEND|os.O_WRONLY, 0600)
