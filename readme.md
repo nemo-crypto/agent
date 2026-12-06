@@ -19,6 +19,10 @@ AI Agent development workflows with Next.js, Go, OpenAPI and Codex, plus an EVM 
 - [Go 多链资金流监控](smart-money-agent/README.md)
 <!-- END project-discovery -->
 
+## 第一次动手
+
+选一个子工程进入。想学 AI 全栈协作，从 `ai-fullstack-lab` 启动页面，新增一条任务并刷新确认数据仍在，再运行 `npm run agent:plan` 查看示例任务的计划。想看链上资金流，从 `smart-money-agent` 阅读配置，先用一条可访问的链和一个地址运行 `check`，配置通过后再采集单日数据。[全栈实验室](ai-fullstack-lab/README.md) · [资金流监控](smart-money-agent/README.md)
+
 ## 核心能力
 
 - **完整业务链路**：任务创建、列表、状态更新、删除与本地文件持久化。
