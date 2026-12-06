@@ -26,6 +26,12 @@ AI Agent development workflows with Next.js, Go, OpenAPI and Codex, plus an EVM 
 
 [全栈实验室](ai-fullstack-lab/README.md) · [资金流监控](smart-money-agent/README.md)
 
+### 用本地工具验证一条任务变更
+
+进入 `ai-fullstack-lab`，运行 `npm run agent:plan`，读任务优先级示例里涉及的契约和验收项。另开终端运行 `npm run test:api`，观察 Go 服务的测试结果。
+
+计划应能对应到需求中的具体行为。数据需要落盘的场景可以继续从存储测试找失败和重启后的断言。 [查看相关代码或说明](ai-fullstack-lab/apps/api/internal/tasks/store_test.go)
+
 ## 核心能力
 
 - **完整业务链路**：任务创建、列表、状态更新、删除与本地文件持久化。
